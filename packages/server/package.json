@@ -6,17 +6,18 @@
     "scripts": {
         "build": "tsc",
         "start": "node dist/index.js",
-        "test": "jest"
+        "test": "jest --passWithNoTests"
     },
     "dependencies": {
-        "@agent-office/core": "^1.0.0",
         "@agent-office/adapters": "^1.0.0",
-        "@colyseus/schema": "^2.0.22",
-        "colyseus": "^0.15.0",
+        "@agent-office/core": "^1.0.0",
+        "@colyseus/core": "^0.17.42",
+        "@colyseus/schema": "^4.0.26",
+        "@colyseus/ws-transport": "^0.17.13",
+        "@tavily/core": "^0.7.2",
         "express": "^4.19.2",
         "sqlite": "^5.1.1",
-        "sqlite3": "^5.1.7",
-        "@tavily/core": "^0.7.2"
+        "sqlite3": "^6.0.1"
     },
     "devDependencies": {
         "@types/express": "^4.17.21"

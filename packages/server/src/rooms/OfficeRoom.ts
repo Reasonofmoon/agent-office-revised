@@ -1,9 +1,10 @@
-import { Room, Client } from 'colyseus';
-import { OfficeState } from '../schema/OfficeState';
+import { Room, type Client } from '@colyseus/core';
+import { AgentState, OfficeState } from '../schema/OfficeState';
 import { Agent, Office, OfficeConfig, ConversationMessage } from '@agent-office/core';
 import { OllamaAdapter } from '@agent-office/adapters';
 import { ToolExecutor } from '../tools/ToolExecutor';
 import { MemoryStore } from '../memory/MemoryStore';
+import { getServerConfig } from '../config';
 
 interface HighlightEvent {
     type: string;
@@ -22,18 +23,19 @@ interface RelationshipEdge {
     updatedAt: string;
 }
 
-export class OfficeRoom extends Room<OfficeState> {
+export class OfficeRoom extends Room<{ state: OfficeState }> {
     private static activeRoom: OfficeRoom | null = null;
 
     maxClients = 100;
     private office!: Office;
+    private serverConfig = getServerConfig();
     private demoTickCount = 0;
     private coreAgents: Map<string, Agent> = new Map();
     private thinkingLocks: Map<string, boolean> = new Map();
-    private ollamaAdapter = new OllamaAdapter('http://localhost:11434');
+    private ollamaAdapter = new OllamaAdapter(this.serverConfig.ollamaUrl);
     private hireCount = 0; // Counter for generating unique IDs
     private toolExecutor = new ToolExecutor();
-    private memoryStore = new MemoryStore();
+    private memoryStore = new MemoryStore(this.serverConfig.ollamaUrl);
     private sessionId = `session_${Date.now()}`;
     private currentScenario = 'Free Play';
     private highlights: HighlightEvent[] = [];
@@ -64,6 +66,18 @@ export class OfficeRoom extends Room<OfficeState> {
         return OfficeRoom.activeRoom;
     }
 
+    private agentEntries(): Array<[string, AgentState]> {
+        return Array.from(this.state.agents.entries() as Iterable<[string, AgentState]>);
+    }
+
+    private agentIds(): string[] {
+        return Array.from(this.state.agents.keys() as Iterable<string>);
+    }
+
+    private forEachAgent(callback: (agent: AgentState, id: string) => void) {
+        this.agentEntries().forEach(([id, agent]) => callback(agent, id));
+    }
+
     async onCreate(options: any) {
         OfficeRoom.activeRoom = this;
         this.setState(new OfficeState());
@@ -91,7 +105,7 @@ export class OfficeRoom extends Room<OfficeState> {
                 id, name, role, avatar: 'sprite.png',
                 inference: {
                     provider: 'ollama',
-                    model: 'llama3.2:latest',
+                    model: this.serverConfig.ollamaModel,
                     systemPrompt: `You are ${name}, a ${role} in a virtual office. Be social, do your work, and collaborate with colleagues. Keep thoughts SHORT.`,
                 },
                 personality: {
@@ -206,7 +220,7 @@ export class OfficeRoom extends Room<OfficeState> {
         return 'alice'; // fallback
     }
 
-    async update(delta: number) {
+    async update(_delta: number) {
         if (Math.random() < 0.02) {
             console.log(`[Server] Agents: ${this.state.agents.size} | Session: ${this.sessionId}`);
         }
@@ -340,7 +354,7 @@ export class OfficeRoom extends Room<OfficeState> {
                                     id: hireId, name: hireName, role: hireRole, avatar: 'sprite.png',
                                     inference: {
                                         provider: 'ollama',
-                                        model: 'llama3.2:latest',
+                                model: this.serverConfig.ollamaModel,
                                         systemPrompt: `You are ${hireName}, a ${hireRole} who just joined the team at a virtual office. You were hired by ${coreAgent.config.name}. Be enthusiastic, helpful, and eager to learn. Introduce yourself to your colleagues. Keep thoughts SHORT.`,
                                     },
                                     personality: {
@@ -442,7 +456,7 @@ export class OfficeRoom extends Room<OfficeState> {
         this.demoTickCount++;
         if (this.demoTickCount >= 5) {
             this.demoTickCount = 0;
-            this.state.agents.forEach((agent, key) => {
+            this.forEachAgent((agent, key) => {
                 // Default targets: agent's own desk chair
                 const deskKey = `${key}-desk`;
                 const target = this.furnitureTargets[deskKey] || { x: 5, y: 18 };
@@ -451,7 +465,7 @@ export class OfficeRoom extends Room<OfficeState> {
                 if (agent.action === 'talk') {
                     let closest: { x: number; y: number } | null = null;
                     let minDist = Infinity;
-                    this.state.agents.forEach((other, otherKey) => {
+                    this.forEachAgent((other, otherKey) => {
                         if (otherKey === key) return;
                         const dist = Math.abs(agent.x - other.x) + Math.abs(agent.y - other.y);
                         if (dist < minDist) { minDist = dist; closest = { x: other.x, y: other.y + 2 }; }
@@ -531,7 +545,7 @@ export class OfficeRoom extends Room<OfficeState> {
             `The office switched into ${scenarioName} mode.`,
         );
 
-        this.state.agents.forEach((agent, id) => {
+        this.forEachAgent((agent, id) => {
             agent.momentum = this.clamp01(agent.momentum + 0.15);
             agent.riskLevel = this.clamp01(agent.riskLevel + 0.1);
             if (Math.random() < 0.4) {
@@ -577,7 +591,7 @@ export class OfficeRoom extends Room<OfficeState> {
             `Chaos event "${selected.label}" changed team mood and risk levels.`
         );
 
-        this.state.agents.forEach((agent, id) => {
+        this.forEachAgent((agent, id) => {
             agent.mood = this.clamp01(agent.mood + selected.moodDelta + (Math.random() - 0.5) * 0.08);
             agent.riskLevel = this.clamp01(agent.riskLevel + selected.riskDelta + Math.random() * 0.08);
             agent.momentum = this.clamp01(agent.momentum + selected.momentumDelta + (Math.random() - 0.5) * 0.05);
@@ -592,7 +606,7 @@ export class OfficeRoom extends Room<OfficeState> {
         });
 
         // Chaos can create alliances or rivalries.
-        const ids = Array.from(this.state.agents.keys());
+        const ids = this.agentIds();
         for (let i = 0; i < ids.length; i++) {
             for (let j = i + 1; j < ids.length; j++) {
                 const delta = (Math.random() - 0.5) * 0.35;
@@ -612,7 +626,7 @@ export class OfficeRoom extends Room<OfficeState> {
     }
 
     private rebuildRelationshipGraph() {
-        const ids = Array.from(this.state.agents.keys());
+        const ids = this.agentIds();
         for (let i = 0; i < ids.length; i++) {
             for (let j = i + 1; j < ids.length; j++) {
                 const key = this.relationshipKey(ids[i], ids[j]);
@@ -656,7 +670,7 @@ export class OfficeRoom extends Room<OfficeState> {
 
     private buildRelationshipPayload() {
         const idToName: Record<string, string> = {};
-        this.state.agents.forEach((agent, id) => {
+        this.forEachAgent((agent, id) => {
             idToName[id] = agent.name;
         });
         return {
@@ -696,7 +710,7 @@ export class OfficeRoom extends Room<OfficeState> {
 
     public getEpisodeRecap() {
         const topHighlights = [...this.highlights].slice(0, 10);
-        const leaderboard = Array.from(this.state.agents.entries()).map(([id, agent]) => {
+        const leaderboard = this.agentEntries().map(([id, agent]) => {
             const impact = (
                 agent.momentum * 0.35 +
                 agent.reputation * 0.3 +
@@ -741,7 +755,7 @@ export class OfficeRoom extends Room<OfficeState> {
         };
     }
 
-    onJoin(client: Client, options: any) {
+    onJoin(client: Client, _options: any) {
         console.log(client.sessionId, "joined the office room!");
         // Send existing tasks to newly joined client
         this.memoryStore.getTasks().then(tasks => {
@@ -751,7 +765,7 @@ export class OfficeRoom extends Room<OfficeState> {
         client.send('layout-sync', { name: 'default', layout: this.currentLayout });
     }
 
-    onLeave(client: Client, consented: boolean) {
+    onLeave(client: Client, _code?: number) {
         console.log(client.sessionId, "left the office room!");
     }
 

@@ -1,4 +1,4 @@
-import { exec } from 'child_process';
+import { Script, createContext } from 'vm';
 import { tavily, type TavilyClient, type TavilySearchResponse } from '@tavily/core';
 
 export interface ToolResult {
@@ -35,36 +35,39 @@ export class ToolExecutor {
         }
     }
 
-    private executeCode(code: string, language: string): Promise<ToolResult> {
-        return new Promise((resolve) => {
-            // Sandbox: only allow JS/TS, with timeout
-            if (language !== 'javascript' && language !== 'js') {
-                resolve({ success: false, output: '', error: `Only JavaScript is supported for sandboxed execution.` });
-                return;
+    private async executeCode(code: string, language: string): Promise<ToolResult> {
+        if (language !== 'javascript' && language !== 'js') {
+            return { success: false, output: '', error: `Only JavaScript is supported for sandboxed execution.` };
+        }
+
+        const logs: string[] = [];
+        const context = createContext(
+            {
+                console: {
+                    log: (...args: unknown[]) => {
+                        logs.push(args.map((arg) => String(arg)).join(' '));
+                    },
+                },
+            },
+            {
+                codeGeneration: {
+                    strings: false,
+                    wasm: false,
+                },
             }
+        );
 
-            // Wrap in a timeout to prevent infinite loops
-            const wrappedCode = `
-                const __timeout = setTimeout(() => { process.exit(1); }, 5000);
-                try {
-                    const result = (function() { ${code} })();
-                    if (result !== undefined) console.log(JSON.stringify(result));
-                    clearTimeout(__timeout);
-                } catch(e) {
-                    console.error(e.message);
-                    clearTimeout(__timeout);
-                    process.exit(1);
-                }
-            `;
+        try {
+            const script = new Script(`(function() { ${code} })()`);
+            const result = script.runInContext(context, { timeout: 5000 });
+            const output = result === undefined
+                ? logs.join('\n')
+                : JSON.stringify(result);
 
-            exec(`node -e "${wrappedCode.replace(/"/g, '\\"')}"`, { timeout: 6000 }, (error, stdout, stderr) => {
-                if (error) {
-                    resolve({ success: false, output: stderr || error.message, error: error.message });
-                } else {
-                    resolve({ success: true, output: stdout.trim() });
-                }
-            });
-        });
+            return { success: true, output };
+        } catch (e: any) {
+            return { success: false, output: '', error: e.message };
+        }
     }
 
     private async webSearch(query: string): Promise<ToolResult> {

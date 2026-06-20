@@ -84,8 +84,8 @@ Ollama ←→ OllamaAdapter ←→ Agent.think() ←→ Colyseus State ←→ Ph
 
 | Tool | Version | Purpose |
 |------|---------|---------|
-| **Node.js** | ≥ 18 | Runtime |
-| **npm** | ≥ 9 | Package manager (workspaces) |
+| **Node.js** | ≥ 20.19 | Runtime |
+| **npm** | ≥ 10 | Package manager (workspaces) |
 | **Ollama** | Latest | Local LLM inference |
 
 ### Setup
@@ -129,14 +129,11 @@ This starts the **server** (port 3000), **UI** (port 80), **Ollama** (with GPU),
 
 ### Change the LLM Model
 
-Edit `packages/server/src/rooms/OfficeRoom.ts`:
+Set environment variables in `.env` or your deployment environment:
 
-```typescript
-inference: {
-    provider: 'ollama',
-    model: 'llama3.2:latest',  // ← Change to any Ollama model
-    systemPrompt: '...',
-},
+```bash
+OLLAMA_URL=http://localhost:11434
+OLLAMA_MODEL=llama3.2:latest
 ```
 
 ### Use OpenAI / Gaia / OpenRouter
